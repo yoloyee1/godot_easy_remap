@@ -20,6 +20,8 @@ const MODIFIERS: Array = [
 	KEY_CTRL,
 ]
 
+## Path and name of cfg file.
+const KEYMAP_SAVE_PATH := "user://keymap.cfg"
 
 ## Determines if modifier keys are allowed during input remapping.
 var listen_modifiers := false
@@ -33,10 +35,15 @@ var listen_event: InputEvent
 ## A list of currently active modifier keys.
 var active_modifiers: Array[Key] = []
 
+## Storing the action modified that need to save.
+var modified_actions: Array[String] = []
+
 
 func _ready() -> void:
 	# Ensure this autoload processes input even when the game is paused.
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	
+	load_keybinds()
 	
 	# Disable input processing by default.
 	set_process_input(false)
@@ -104,6 +111,10 @@ func _input(event: InputEvent) -> void:
 	if debug_log:
 		print("Successfully remapped action '%s': '%s' replaced with '%s'." % [listen_action, listen_event.as_text(), new_event.as_text()])
 	
+	if not modified_actions.has(listen_action):
+		modified_actions.append(listen_action)
+	save_keybinds()
+	
 	# Reset remapping variables.
 	listen_action = ""
 	listen_event = null
@@ -148,3 +159,49 @@ func listen_stop() -> void:
 	
 	# Disable input processing.
 	set_process_input(false)
+	
+func save_keybinds() -> void:
+	if modified_actions.is_empty():
+		return
+
+	var cfg := ConfigFile.new()
+	for action in modified_actions:
+		var events = InputMap.action_get_events(action)
+		var event_data := []
+		for ev in events:
+			if ev is InputEventKey:
+				event_data.append({"type": "key", "code": ev.physical_keycode})
+			elif ev is InputEventMouseButton:
+				event_data.append({"type": "mouse", "button": ev.button_index})
+			elif ev is InputEventJoypadButton:
+				event_data.append({"type": "joypad", "button": ev.button_index})
+		cfg.set_value("input", action, event_data)
+	cfg.save(KEYMAP_SAVE_PATH)
+
+
+func load_keybinds() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(KEYMAP_SAVE_PATH) != OK:
+		return
+	if not cfg.has_section("input"):
+		return
+
+	for action in cfg.get_section_keys("input"):
+		if not InputMap.has_action(action):
+			continue
+		InputMap.action_erase_events(action)
+		var event_data := cfg.get_value("input", action, [])
+		for entry in event_data:
+			match entry.get("type", ""):
+				"key":
+					var ev := InputEventKey.new()
+					ev.physical_keycode = entry["code"]
+					InputMap.action_add_event(action, ev)
+				"mouse":
+					var ev := InputEventMouseButton.new()
+					ev.button_index = entry["button"]
+					InputMap.action_add_event(action, ev)
+				"joypad":
+					var ev := InputEventJoypadButton.new()
+					ev.button_index = entry["button"]
+					InputMap.action_add_event(action, ev)
